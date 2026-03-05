@@ -22,6 +22,18 @@
     let feedback = null;
     /** @type {{ itemType: string, department: string, rowCount: number, totalAmount: number } | null} */
     let lastSubmissionSummary = null;
+    /** @type {{ documentId?: string, submittedIds?: Array<{name: string, documentId: string}> } | null} */
+    let toastData = null;
+    /** @type {ReturnType<typeof setTimeout> | null} */
+    let toastTimer = null;
+
+    function showToast(/** @type {typeof toastData} */ data) {
+        if (toastTimer) clearTimeout(toastTimer);
+        toastData = data;
+        toastTimer = setTimeout(() => {
+            toastData = null;
+        }, 8000);
+    }
 
     // Roster Checkboxes for Travel
     /** @type {Array<{ name: string, checked: boolean, amount: string | number }>} */
@@ -203,6 +215,11 @@
                     rowCount: validation.rowCount,
                     totalAmount: validation.totalAmount,
                 };
+                showToast(
+                    data.isMultiple
+                        ? { submittedIds: data.submittedIds || [] }
+                        : { documentId: data.documentId || "" }
+                );
                 resetForm();
                 dispatch("refresh"); // trigger parent to fetch updated data
             } else {
@@ -254,6 +271,49 @@
             : "border-gray-200 bg-gray-50 hover:bg-white";
     }
 </script>
+
+{#if toastData}
+    <div
+        class="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 w-[calc(100%-2rem)] max-w-sm animate-in fade-in slide-in-from-bottom-4 duration-300"
+        role="status"
+        aria-live="polite"
+    >
+        <div class="bg-gray-900 text-white rounded-2xl shadow-2xl px-5 py-4">
+            <div class="flex items-center gap-2 mb-2">
+                <i class="fas fa-check-circle text-emerald-400"></i>
+                <span class="font-bold text-sm">บันทึกสำเร็จ</span>
+                <button
+                    type="button"
+                    class="ml-auto text-gray-400 hover:text-white transition-colors"
+                    on:click={() => { toastData = null; }}
+                    aria-label="ปิด"
+                >
+                    <i class="fas fa-times text-xs"></i>
+                </button>
+            </div>
+            {#if toastData.submittedIds && toastData.submittedIds.length > 0}
+                <p class="text-xs text-gray-400 mb-1.5">เลขที่เอกสารแต่ละรายการ:</p>
+                <div class="space-y-1">
+                    {#each toastData.submittedIds as row}
+                        <div class="flex justify-between items-center text-sm">
+                            <span class="text-gray-300 truncate flex-1 mr-2">{row.name}</span>
+                            <span class="font-mono font-bold text-emerald-400 shrink-0">
+                                {row.documentId || "—"}
+                            </span>
+                        </div>
+                    {/each}
+                </div>
+            {:else if toastData.documentId !== undefined}
+                <div class="flex justify-between items-center text-sm">
+                    <span class="text-gray-400">เลขที่เอกสาร:</span>
+                    <span class="font-mono font-bold text-emerald-400 text-base">
+                        {toastData.documentId || "—"}
+                    </span>
+                </div>
+            {/if}
+        </div>
+    </div>
+{/if}
 
 <div
     class="bg-white rounded-3xl p-6 shadow-xl shadow-indigo-100/50 border border-white/50 backdrop-blur-sm relative overflow-hidden"

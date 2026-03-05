@@ -1,5 +1,5 @@
 import { json } from '@sveltejs/kit';
-import { doc } from '$lib/server/sheets';
+import { doc, ensureDocReady } from '$lib/server/sheets';
 
 function formatDateForTransport(dateInput) {
     if (!dateInput) return "";
@@ -15,24 +15,28 @@ function formatDateForTransport(dateInput) {
 
 export async function GET() {
     try {
-        await doc.loadInfo();
-        
+        await ensureDocReady();
+
         const rosterSheet = doc.sheetsByTitle['name'];
         if (!rosterSheet) {
             throw new Error("ไม่พบชีท 'name'");
         }
-        
-        // Load roster rows
-        const rosterRows = await rosterSheet.getRows();
-        
+        const dataSheet = doc.sheetsByTitle['data'];
+
+        // Fetch both sheets in parallel
+        const [rosterRows, dataRows] = await Promise.all([
+            rosterSheet.getRows(),
+            dataSheet ? dataSheet.getRows() : Promise.resolve([]),
+        ]);
+
         // Use _rawData to map strictly by index: Col A (0) is Name, Col B (1) is Dept
         const rosterData = rosterRows.map(row => {
             const arr = row._rawData || [];
             return [arr[0] || "", arr[1] || ""];
         }).filter(r => r[0] && r[1]);
-        
+
         const departments = [...new Set(rosterData.map(r => r[1]))].sort();
-        
+
         const rosterMap = {};
         rosterData.forEach(row => {
             const name = row[0];
@@ -40,17 +44,14 @@ export async function GET() {
             if (!rosterMap[dept]) rosterMap[dept] = [];
             rosterMap[dept].push(name);
         });
-        
+
         for (const dept in rosterMap) {
             rosterMap[dept].sort();
         }
 
-        const dataSheet = doc.sheetsByTitle['data'];
         let requests = [];
-        
+
         if (dataSheet) {
-             const dataRows = await dataSheet.getRows();
-             
              requests = dataRows
                 .map((row, index) => {
                     const r = row._rawData || [];

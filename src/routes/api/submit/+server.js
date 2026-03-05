@@ -1,12 +1,12 @@
 import { json } from '@sveltejs/kit';
-import { doc } from '$lib/server/sheets';
+import { doc, ensureDocReady } from '$lib/server/sheets';
 
 export async function POST({ request }) {
     try {
         const body = await request.json();
         const requestData = body;
         
-        await doc.loadInfo();
+        await ensureDocReady();
         const sheet = doc.sheetsByTitle['data'];
         if (!sheet) {
             throw new Error("ไม่พบชีท 'data'");
@@ -51,12 +51,29 @@ export async function POST({ request }) {
 
             // google-spreadsheet allows passing arrays representing raw rows
             const formattedRows = rowsToAdd.map(r => Object.values(r));
-            await sheet.addRows(formattedRows);
+            const addedRows = await sheet.addRows(formattedRows);
+
+            // Reload col A cells to get formula-computed document IDs
+            let submittedIds = [];
+            try {
+                if (addedRows.length > 0) {
+                    const firstRowNum = addedRows[0].rowNumber;
+                    const lastRowNum = addedRows[addedRows.length - 1].rowNumber;
+                    await sheet.loadCells(`A${firstRowNum}:A${lastRowNum}`);
+                    submittedIds = addedRows.map((r, i) => ({
+                        name: usersToProcess[i]?.name || "",
+                        documentId: String(sheet.getCellByA1(`A${r.rowNumber}`).value ?? ""),
+                    }));
+                }
+            } catch (_) {
+                // If reload fails, return without IDs
+            }
 
             return json({
                 success: true,
                 message: `บันทึก ${rowsToAdd.length} รายการเรียบร้อย`,
                 isMultiple: true,
+                submittedIds,
             });
 
         } else {
@@ -78,12 +95,22 @@ export async function POST({ request }) {
                  requestData.travelDateEnd || ""
             ];
 
-            await sheet.addRow(row);
+            const addedRow = await sheet.addRow(row);
+
+            // Reload col A cell to get formula-computed document ID
+            let documentId = "";
+            try {
+                await sheet.loadCells(`A${addedRow.rowNumber}`);
+                documentId = String(sheet.getCellByA1(`A${addedRow.rowNumber}`).value ?? "");
+            } catch (_) {
+                // If reload fails, return without ID
+            }
 
             return json({
                 success: true,
                 message: "บันทึกข้อมูลสำเร็จ",
                 isMultiple: false,
+                documentId,
             });
         }
     } catch (e) {

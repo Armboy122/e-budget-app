@@ -1,18 +1,19 @@
 import { json } from '@sveltejs/kit';
-import { doc } from '$lib/server/sheets';
+import { doc, ensureDocReady } from '$lib/server/sheets';
 
 export async function POST({ request }) {
     try {
         const body = await request.json();
-        const { documentId, rowIndex } = body;
+        const { rowIndex } = body;
         
-        await doc.loadInfo();
+        await ensureDocReady();
         const sheet = doc.sheetsByTitle['data'];
-        
-        // Load the specific row if we have the rowIndex. 
-        // google-spreadsheet row indexing logic: rowNumber is usually 1-based in sheet, 0-based in array.
-        const rows = await sheet.getRows();
-        const row = rows.find(r => r.rowNumber === rowIndex && r.get('DocID') === documentId);
+
+        // Load only the target row using offset to avoid fetching all rows.
+        // rowIndex is rowNumber (1-based in sheet, row 1 = header), so offset = rowIndex - 2.
+        const offset = Math.max(0, rowIndex - 2);
+        const rows = await sheet.getRows({ offset, limit: 1 });
+        const row = rows.find(r => r.rowNumber === rowIndex);
         
         if (row) {
              // In main.gs: sheet.getRange(rowIndex + 1, 13).setValue(true);

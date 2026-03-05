@@ -10,7 +10,21 @@ const serviceAccountAuth = new JWT({
 
 export const doc = new GoogleSpreadsheet(SPREADSHEET_ID, serviceAccountAuth);
 
+let docReady = false;
+
+/**
+ * Loads doc metadata once per server instance (sheet titles rarely change).
+ * Call this instead of `doc.loadInfo()` directly in route handlers.
+ */
+export async function ensureDocReady() {
+    if (!docReady) {
+        await doc.loadInfo();
+        docReady = true;
+    }
+}
+
+/** @deprecated Use ensureDocReady() */
 export async function initDoc() {
-    await doc.loadInfo();
+    await ensureDocReady();
     return doc;
 }
