@@ -4,9 +4,15 @@
     import Tracking from "$lib/components/Tracking.svelte";
 
     let activeTab = "form";
+    /** @type {any} */
     let appData = null;
     let loading = true;
+    /** @type {string | null} */
     let error = null;
+
+    function goToTrackingTab() {
+        activeTab = "status";
+    }
 
     async function fetchData() {
         loading = true;
@@ -20,7 +26,7 @@
                 error = data.error || "Unknown server error";
             }
         } catch (e) {
-            error = e.message;
+            error = e instanceof Error ? e.message : "Unknown error";
         } finally {
             loading = false;
         }
@@ -42,7 +48,7 @@
             : 'text-gray-500 hover:text-gray-700'}"
         on:click={() => (activeTab = "form")}
     >
-        <i class="fas fa-plus-circle"></i> เบิกใหม่
+        <i class="fas fa-plus-circle"></i> ลงบันทึกรายการ
     </button>
     <button
         class="flex-1 py-3 px-4 rounded-xl text-sm font-bold transition-all duration-200 flex items-center justify-center gap-2 {activeTab ===
@@ -51,7 +57,7 @@
             : 'text-gray-500 hover:text-gray-700'}"
         on:click={() => (activeTab = "status")}
     >
-        <i class="fas fa-history"></i> ติดตาม
+        <i class="fas fa-history"></i> ติดตามเอกสารของฉัน
     </button>
 </div>
 
@@ -80,7 +86,11 @@
     <div class="relative">
         {#if activeTab === "form"}
             <div class="animate-in fade-in slide-in-from-bottom-2 duration-300">
-                <Form {appData} on:refresh={fetchData} />
+                <Form
+                    {appData}
+                    on:refresh={fetchData}
+                    on:gotoTracking={goToTrackingTab}
+                />
             </div>
         {:else}
             <div class="animate-in fade-in slide-in-from-bottom-2 duration-300">

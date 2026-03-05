@@ -9,7 +9,7 @@
 		content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no"
 	/>
 	<link
-		href="https://fonts.googleapis.com/css2?family=Sarabun:wght@300;400;500;600;700&family=Inter:wght@400;500;600&display=swap"
+		href="https://fonts.googleapis.com/css2?family=Noto+Sans+Thai:wght@300;400;500;600;700&display=swap"
 		rel="stylesheet"
 	/>
 	<link
@@ -19,7 +19,7 @@
 </svelte:head>
 
 <div
-	class="min-h-screen bg-gray-50 text-gray-800 font-sarabun antialiased pb-20 overflow-x-hidden"
+	class="min-h-screen bg-gray-50 text-gray-800 font-sans antialiased pb-20 overflow-x-hidden"
 >
 	<!-- Header Component Idea -->
 	<header class="text-center pt-8 pb-6">
@@ -50,7 +50,7 @@
 
 <style global>
 	:global(body) {
-		font-family: "Sarabun", sans-serif;
+		font-family: "Noto Sans Thai", sans-serif;
 		background-color: #f9fafb;
 	}
 </style>

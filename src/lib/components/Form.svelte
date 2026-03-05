@@ -2,6 +2,7 @@
     import { createEventDispatcher } from "svelte";
     const dispatch = createEventDispatcher();
 
+    /** @type {any} */
     export let appData = {};
 
     let itemType = "";
@@ -13,28 +14,84 @@
     let travelDateEnd = "";
 
     let isSubmitting = false;
+    /** @type {Record<string, string>} */
+    let fieldErrors = {};
+    /** @type {Record<number, string>} */
+    let travelRowErrors = {};
+    /** @type {{ type: "success" | "error", message: string } | null} */
+    let feedback = null;
+    /** @type {{ itemType: string, department: string, rowCount: number, totalAmount: number } | null} */
+    let lastSubmissionSummary = null;
 
     // Roster Checkboxes for Travel
+    /** @type {Array<{ name: string, checked: boolean, amount: string | number }>} */
     let rosterChecked = [];
 
     $: isTravel = itemType === "เบี้ยเลี้ยง/ที่พัก";
     $: availableNames = appData?.rosterMap?.[department] || [];
+    $: travelSelectedUsers = rosterChecked.filter(
+        (user) => user.checked && toAmount(user.amount) > 0,
+    );
+    $: travelTotal = travelSelectedUsers.reduce(
+        (total, user) => total + toAmount(user.amount),
+        0,
+    );
 
     $: if (department && isTravel) {
         // Reset and populate travel names when dept changes
-        rosterChecked = availableNames.map((n) => ({
+        rosterChecked = availableNames.map((/** @type {string} */ n) => ({
             name: n,
             checked: false,
             amount: "",
         }));
+        travelRowErrors = {};
     }
 
-    async function handleSubmit() {
-        if (!itemType) return alert("กรุณาเลือกประเภทรายการ");
-        if (!department) return alert("กรุณาเลือกแผนก");
+    $: if (!isTravel) {
+        workOrder = "";
+        travelDateStart = "";
+        travelDateEnd = "";
+        travelRowErrors = {};
+    }
 
-        isSubmitting = true;
+    /** @param {string | number} value */
+    function toAmount(value) {
+        const parsed = parseFloat(String(value));
+        return Number.isNaN(parsed) ? 0 : parsed;
+    }
 
+    /** @param {number} value */
+    function formatCurrency(value) {
+        return value.toLocaleString("th-TH", {
+            minimumFractionDigits: 2,
+            maximumFractionDigits: 2,
+        });
+    }
+
+    function clearValidation() {
+        fieldErrors = {};
+        travelRowErrors = {};
+    }
+
+    function validateForm() {
+        /** @type {Record<string, string>} */
+        const errors = {};
+        /** @type {Record<number, string>} */
+        const rowErrors = {};
+
+        if (!itemType) errors.itemType = "กรุณาเลือกประเภทรายการ";
+        if (!department) errors.department = "กรุณาเลือกแผนก";
+
+        /** @type {{
+         * itemType: string;
+         * department: string;
+         * workOrder: string;
+         * travelDateStart: string;
+         * travelDateEnd: string;
+         * users?: Array<{ name: string; amount: string | number }>;
+         * name?: string;
+         * amount?: string | number;
+         * }} */
         let payload = {
             itemType,
             department,
@@ -44,28 +101,88 @@
         };
 
         if (isTravel) {
-            payload.users = rosterChecked
-                .filter((user) => user.checked && user.amount > 0)
-                .map((u) => ({
-                    name: u.name,
-                    amount: u.amount,
-                }));
-            if (payload.users.length === 0) {
-                isSubmitting = false;
-                return alert("กรุณาเลือกรายชื่อและใส่จำนวนเงินให้ถูกต้อง");
+            if (!workOrder.trim()) {
+                errors.workOrder = "กรุณาระบุเลขที่คำสั่ง";
             }
+
+            if (!travelDateStart) {
+                errors.travelDateRange = "กรุณาระบุวันเริ่ม";
+            } else if (!travelDateEnd) {
+                errors.travelDateRange = "กรุณาระบุวันสิ้นสุด";
+            } else if (new Date(travelDateStart) > new Date(travelDateEnd)) {
+                errors.travelDateRange = "วันเริ่มต้องไม่มากกว่าวันสิ้นสุด";
+            }
+
+            const usersWithAmountOrCheck = rosterChecked
+                .map((user, idx) => ({
+                    ...user,
+                    index: idx,
+                    amountNumber: toAmount(user.amount),
+                }))
+                .filter((user) => user.checked || user.amountNumber > 0);
+
+            if (usersWithAmountOrCheck.length === 0) {
+                errors.users = "กรุณาเลือกรายชื่อและใส่จำนวนเงินอย่างน้อย 1 คน";
+            }
+
+            usersWithAmountOrCheck.forEach((user) => {
+                if (!user.checked) {
+                    rowErrors[user.index] = "กรุณาติ๊กเลือกชื่อก่อน";
+                } else if (user.amountNumber <= 0) {
+                    rowErrors[user.index] = "กรุณาใส่จำนวนเงินมากกว่า 0";
+                }
+            });
+
+            if (Object.keys(rowErrors).length > 0 && !errors.users) {
+                errors.users = "กรุณาตรวจสอบจำนวนเงินของแต่ละคน";
+            }
+
+            payload.users = usersWithAmountOrCheck
+                .filter((user) => user.checked && user.amountNumber > 0)
+                .map((user) => ({
+                    name: user.name,
+                    amount: user.amount,
+                }));
         } else {
             if (!name) {
-                isSubmitting = false;
-                return alert("กรุณาเลือกชื่อพนักงาน");
+                errors.name = "กรุณาเลือกชื่อผู้เบิก";
             }
-            if (!amount || amount <= 0) {
-                isSubmitting = false;
-                return alert("กรุณาระบุจำนวนเงิน");
+            if (!amount || toAmount(amount) <= 0) {
+                errors.amount = "กรุณาระบุจำนวนเงินมากกว่า 0";
             }
+
             payload.name = name;
             payload.amount = amount;
         }
+
+        fieldErrors = errors;
+        travelRowErrors = rowErrors;
+
+        return {
+            isValid:
+                Object.keys(errors).length === 0 &&
+                Object.keys(rowErrors).length === 0,
+            payload,
+            rowCount: isTravel ? payload.users?.length || 0 : 1,
+            totalAmount: isTravel
+                ? (payload.users || []).reduce(
+                      (sum, user) => sum + toAmount(user.amount),
+                      0,
+                  )
+                : toAmount(payload.amount ?? 0),
+        };
+    }
+
+    async function handleSubmit() {
+        feedback = null;
+        lastSubmissionSummary = null;
+
+        const validation = validateForm();
+        if (!validation.isValid) return;
+
+        isSubmitting = true;
+
+        const { payload } = validation;
 
         try {
             const res = await fetch("/api/submit", {
@@ -76,14 +193,30 @@
             const data = await res.json();
 
             if (data.success) {
-                alert(data.message); // Todo: replace with custom modal
+                feedback = {
+                    type: "success",
+                    message: data.message,
+                };
+                lastSubmissionSummary = {
+                    itemType,
+                    department,
+                    rowCount: validation.rowCount,
+                    totalAmount: validation.totalAmount,
+                };
                 resetForm();
                 dispatch("refresh"); // trigger parent to fetch updated data
             } else {
-                alert(data.message);
+                feedback = {
+                    type: "error",
+                    message: data.message || "บันทึกข้อมูลไม่สำเร็จ",
+                };
             }
         } catch (e) {
-            alert("Error: " + e.message);
+            const message = e instanceof Error ? e.message : "Unknown error";
+            feedback = {
+                type: "error",
+                message: "Error: " + message,
+            };
         } finally {
             isSubmitting = false;
         }
@@ -97,6 +230,7 @@
         workOrder = "";
         travelDateStart = "";
         travelDateEnd = "";
+        clearValidation();
         if (rosterChecked.length) {
             rosterChecked = rosterChecked.map((r) => ({
                 ...r,
@@ -106,10 +240,18 @@
         }
     }
 
+    /** @param {number} idx */
     function toggleCheck(idx) {
         if (!rosterChecked[idx].checked && rosterChecked[idx].amount) {
             rosterChecked[idx].checked = true;
         }
+    }
+
+    /** @param {number} idx */
+    function travelRowClass(idx) {
+        return travelRowErrors[idx]
+            ? "border-red-300 bg-red-50/50"
+            : "border-gray-200 bg-gray-50 hover:bg-white";
     }
 </script>
 
@@ -122,24 +264,65 @@
         >
             <i class="fas fa-file-invoice"></i>
         </div>
-        ข้อมูลการเบิก
+        ลงบันทึกรายการ
     </h2>
+
+    {#if feedback}
+        <div
+            class={`mb-4 rounded-xl p-4 border text-sm ${feedback.type === "success"
+                ? "bg-emerald-50 border-emerald-200 text-emerald-700"
+                : "bg-red-50 border-red-200 text-red-700"}`}
+            role="status"
+            aria-live="polite"
+        >
+            <div class="font-semibold">{feedback.message}</div>
+        </div>
+    {/if}
+
+    {#if lastSubmissionSummary}
+        <div class="mb-4 rounded-2xl border border-indigo-100 bg-indigo-50/60 p-4">
+            <div class="text-sm font-semibold text-indigo-700 mb-2">
+                สรุปรายการที่เพิ่งบันทึก
+            </div>
+            <div class="grid grid-cols-2 gap-2 text-sm text-gray-700">
+                <div>ประเภท: {lastSubmissionSummary.itemType}</div>
+                <div>แผนก: {lastSubmissionSummary.department}</div>
+                <div>จำนวนรายการ: {lastSubmissionSummary.rowCount}</div>
+                <div>
+                    ยอดรวม: ฿ {formatCurrency(lastSubmissionSummary.totalAmount)}
+                </div>
+            </div>
+            <button
+                type="button"
+                class="mt-3 text-sm font-semibold text-indigo-700 hover:text-indigo-800 underline"
+                on:click={() => dispatch("gotoTracking")}
+            >
+                ไปติดตามเอกสารของฉัน
+            </button>
+        </div>
+    {/if}
 
     <form on:submit|preventDefault={handleSubmit} class="space-y-4">
         <div>
-            <label class="block text-sm font-semibold text-gray-700 mb-1.5"
+            <label for="itemType" class="block text-sm font-semibold text-gray-700 mb-1.5"
                 >ประเภทรายการ</label
             >
             <select
+                id="itemType"
                 bind:value={itemType}
                 required
-                class="w-full px-4 py-3 rounded-xl bg-gray-50 border border-gray-200 focus:bg-white focus:ring-4 focus:ring-indigo-100 focus:border-indigo-500 transition-all text-gray-800 font-medium"
+                class={`w-full px-4 py-3 rounded-xl bg-gray-50 border focus:bg-white focus:ring-4 transition-all text-gray-800 font-medium ${fieldErrors.itemType
+                    ? "border-red-300 focus:ring-red-100 focus:border-red-500"
+                    : "border-gray-200 focus:ring-indigo-100 focus:border-indigo-500"}`}
             >
                 <option value="">เลือกประเภท...</option>
                 {#each appData?.itemTypes || [] as type}
                     <option value={type}>{type}</option>
                 {/each}
             </select>
+            {#if fieldErrors.itemType}
+                <p class="mt-1 text-xs text-red-600">{fieldErrors.itemType}</p>
+            {/if}
         </div>
 
         {#if isTravel}
@@ -148,57 +331,83 @@
             >
                 <div>
                     <label
+                        for="workOrder"
                         class="block text-sm font-semibold text-gray-700 mb-1.5"
                         >เลขที่คำสั่ง</label
                     >
                     <input
+                        id="workOrder"
                         type="text"
                         bind:value={workOrder}
                         placeholder="เช่น 123/2567"
-                        class="w-full px-4 py-3 rounded-xl bg-white border border-gray-200 focus:ring-4 focus:ring-indigo-100 focus:border-indigo-500 transition-all"
+                        class={`w-full px-4 py-3 rounded-xl bg-white border focus:ring-4 transition-all ${fieldErrors.workOrder
+                            ? "border-red-300 focus:ring-red-100 focus:border-red-500"
+                            : "border-gray-200 focus:ring-indigo-100 focus:border-indigo-500"}`}
                     />
+                    {#if fieldErrors.workOrder}
+                        <p class="mt-1 text-xs text-red-600">
+                            {fieldErrors.workOrder}
+                        </p>
+                    {/if}
                 </div>
                 <div class="grid grid-cols-2 gap-4">
                     <div>
                         <label
+                            for="travelDateStart"
                             class="block text-sm font-semibold text-gray-700 mb-1.5"
                             >วันเริ่ม</label
                         >
                         <input
+                            id="travelDateStart"
                             type="date"
                             bind:value={travelDateStart}
-                            class="w-full px-4 py-3 rounded-xl bg-white border border-gray-200 focus:ring-4 focus:ring-indigo-100 focus:border-indigo-500 transition-all"
+                            class={`w-full px-4 py-3 rounded-xl bg-white border focus:ring-4 transition-all ${fieldErrors.travelDateRange
+                                ? "border-red-300 focus:ring-red-100 focus:border-red-500"
+                                : "border-gray-200 focus:ring-indigo-100 focus:border-indigo-500"}`}
                         />
                     </div>
                     <div>
                         <label
+                            for="travelDateEnd"
                             class="block text-sm font-semibold text-gray-700 mb-1.5"
                             >วันสิ้นสุด</label
                         >
                         <input
+                            id="travelDateEnd"
                             type="date"
                             bind:value={travelDateEnd}
-                            class="w-full px-4 py-3 rounded-xl bg-white border border-gray-200 focus:ring-4 focus:ring-indigo-100 focus:border-indigo-500 transition-all"
+                            class={`w-full px-4 py-3 rounded-xl bg-white border focus:ring-4 transition-all ${fieldErrors.travelDateRange
+                                ? "border-red-300 focus:ring-red-100 focus:border-red-500"
+                                : "border-gray-200 focus:ring-indigo-100 focus:border-indigo-500"}`}
                         />
                     </div>
                 </div>
+                {#if fieldErrors.travelDateRange}
+                    <p class="text-xs text-red-600">{fieldErrors.travelDateRange}</p>
+                {/if}
             </div>
         {/if}
 
         <div>
-            <label class="block text-sm font-semibold text-gray-700 mb-1.5"
+            <label for="department" class="block text-sm font-semibold text-gray-700 mb-1.5"
                 >แผนก</label
             >
             <select
+                id="department"
                 bind:value={department}
                 required
-                class="w-full px-4 py-3 rounded-xl bg-gray-50 border border-gray-200 focus:bg-white focus:ring-4 focus:ring-indigo-100 focus:border-indigo-500 transition-all text-gray-800 font-medium"
+                class={`w-full px-4 py-3 rounded-xl bg-gray-50 border focus:bg-white focus:ring-4 transition-all text-gray-800 font-medium ${fieldErrors.department
+                    ? "border-red-300 focus:ring-red-100 focus:border-red-500"
+                    : "border-gray-200 focus:ring-indigo-100 focus:border-indigo-500"}`}
             >
                 <option value="">เลือกแผนก...</option>
                 {#each appData?.departments || [] as d}
                     <option value={d}>{d}</option>
                 {/each}
             </select>
+            {#if fieldErrors.department}
+                <p class="mt-1 text-xs text-red-600">{fieldErrors.department}</p>
+            {/if}
         </div>
 
         {#if department}
@@ -206,47 +415,70 @@
                 <div
                     class="animate-in fade-in slide-in-from-top-4 duration-300"
                 >
-                    <label
-                        class="block text-sm font-semibold text-gray-700 mb-2"
-                        >รายชื่อผู้เดินทาง</label
-                    >
+                    <p class="block text-sm font-semibold text-gray-700 mb-2">
+                        รายชื่อผู้เดินทาง
+                    </p>
                     <div
                         class="max-h-64 overflow-y-auto pr-2 space-y-2 custom-scrollbar"
                     >
                         {#each rosterChecked as u, idx}
-                            <label
-                                class="flex items-center p-3 bg-gray-50 hover:bg-white border border-gray-200 rounded-xl cursor-pointer transition-colors group"
-                            >
-                                <div class="relative flex items-center">
-                                    <input
-                                        type="checkbox"
-                                        bind:checked={u.checked}
-                                        class="peer h-5 w-5 cursor-pointer appearance-none rounded-md border-2 border-gray-300 checked:border-indigo-500 checked:bg-indigo-500 transition-all"
-                                    />
-                                    <svg
-                                        class="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-3.5 h-3.5 pointer-events-none opacity-0 peer-checked:opacity-100 text-white fill-current transition-opacity delay-75"
-                                        viewBox="0 0 20 20"
-                                    >
-                                        <path
-                                            d="M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z"
-                                        ></path>
-                                    </svg>
-                                </div>
-                                <span
-                                    class="ml-3 text-gray-700 flex-1 font-medium select-none"
-                                    >{u.name}</span
+                            <div class="space-y-1">
+                                <label
+                                    class={`flex items-center p-3 border rounded-xl cursor-pointer transition-colors group ${travelRowClass(idx)}`}
                                 >
-                                <input
-                                    type="number"
-                                    step="0.01"
-                                    bind:value={u.amount}
-                                    on:input={() => toggleCheck(idx)}
-                                    placeholder="0.00"
-                                    class="w-24 px-3 py-1.5 text-right rounded-lg border border-gray-200 focus:ring-2 focus:ring-indigo-100 focus:border-indigo-500 text-sm font-medium"
-                                    on:click|preventDefault
-                                />
-                            </label>
+                                    <div class="relative flex items-center">
+                                        <input
+                                            type="checkbox"
+                                            bind:checked={u.checked}
+                                            class="peer h-5 w-5 cursor-pointer appearance-none rounded-md border-2 border-gray-300 checked:border-indigo-500 checked:bg-indigo-500 transition-all"
+                                        />
+                                        <svg
+                                            class="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-3.5 h-3.5 pointer-events-none opacity-0 peer-checked:opacity-100 text-white fill-current transition-opacity delay-75"
+                                            viewBox="0 0 20 20"
+                                        >
+                                            <path
+                                                d="M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z"
+                                            ></path>
+                                        </svg>
+                                    </div>
+                                    <span
+                                        class="ml-3 text-gray-700 flex-1 font-medium select-none"
+                                        >{u.name}</span
+                                    >
+                                    <input
+                                        type="number"
+                                        step="0.01"
+                                        bind:value={u.amount}
+                                        on:input={() => toggleCheck(idx)}
+                                        placeholder="0.00"
+                                        class={`w-28 px-3 py-2 text-right rounded-lg border focus:ring-2 text-sm font-medium ${travelRowErrors[idx]
+                                            ? "border-red-300 focus:ring-red-100 focus:border-red-500"
+                                            : "border-gray-200 focus:ring-indigo-100 focus:border-indigo-500"}`}
+                                        on:click|preventDefault
+                                    />
+                                </label>
+                                {#if travelRowErrors[idx]}
+                                    <p class="text-xs text-red-600 pl-8">
+                                        {travelRowErrors[idx]}
+                                    </p>
+                                {/if}
+                            </div>
                         {/each}
+                    </div>
+                    {#if fieldErrors.users}
+                        <p class="mt-2 text-xs text-red-600">{fieldErrors.users}</p>
+                    {/if}
+
+                    <div class="rounded-xl border border-indigo-100 bg-white p-3">
+                        <div class="text-xs text-gray-500">สรุปแบบเรียลไทม์</div>
+                        <div class="mt-1 flex items-baseline justify-between">
+                            <div class="text-sm font-medium text-gray-700">
+                                {travelSelectedUsers.length} รายการ
+                            </div>
+                            <div class="text-lg font-bold text-indigo-700">
+                                ฿ {formatCurrency(travelTotal)}
+                            </div>
+                        </div>
                     </div>
                 </div>
             {:else}
@@ -255,21 +487,31 @@
                 >
                     <div>
                         <label
+                            for="claimerName"
                             class="block text-sm font-semibold text-gray-700 mb-1.5"
                             >ชื่อผู้เบิก</label
                         >
                         <select
+                            id="claimerName"
                             bind:value={name}
-                            class="w-full px-4 py-3 rounded-xl bg-gray-50 border border-gray-200 focus:bg-white focus:ring-4 focus:ring-indigo-100 focus:border-indigo-500 transition-all text-gray-800 font-medium"
+                            class={`w-full px-4 py-3 rounded-xl bg-gray-50 border focus:bg-white focus:ring-4 transition-all text-gray-800 font-medium ${fieldErrors.name
+                                ? "border-red-300 focus:ring-red-100 focus:border-red-500"
+                                : "border-gray-200 focus:ring-indigo-100 focus:border-indigo-500"}`}
                         >
                             <option value="">-- เลือกรายชื่อ --</option>
                             {#each availableNames as n}
                                 <option value={n}>{n}</option>
                             {/each}
                         </select>
+                        {#if fieldErrors.name}
+                            <p class="mt-1 text-xs text-red-600">
+                                {fieldErrors.name}
+                            </p>
+                        {/if}
                     </div>
                     <div>
                         <label
+                            for="amount"
                             class="block text-sm font-semibold text-gray-700 mb-1.5"
                             >จำนวนเงิน (บาท)</label
                         >
@@ -280,13 +522,21 @@
                                 ฿
                             </div>
                             <input
+                                id="amount"
                                 type="number"
                                 step="0.01"
                                 bind:value={amount}
                                 placeholder="0.00"
-                                class="w-full pl-10 pr-4 py-3 rounded-xl bg-gray-50 border border-gray-200 focus:bg-white focus:ring-4 focus:ring-indigo-100 focus:border-indigo-500 transition-all font-semibold font-mono text-lg text-gray-800"
+                                class={`w-full pl-10 pr-4 py-3 rounded-xl bg-gray-50 border focus:bg-white focus:ring-4 transition-all font-semibold font-mono text-lg text-gray-800 ${fieldErrors.amount
+                                    ? "border-red-300 focus:ring-red-100 focus:border-red-500"
+                                    : "border-gray-200 focus:ring-indigo-100 focus:border-indigo-500"}`}
                             />
                         </div>
+                        {#if fieldErrors.amount}
+                            <p class="mt-1 text-xs text-red-600">
+                                {fieldErrors.amount}
+                            </p>
+                        {/if}
                     </div>
                 </div>
             {/if}
