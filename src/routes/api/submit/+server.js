@@ -53,20 +53,25 @@ export async function POST({ request }) {
             const formattedRows = rowsToAdd.map(r => Object.values(r));
             const addedRows = await sheet.addRows(formattedRows);
 
-            // Reload col A cells to get formula-computed document IDs
+            // Try to read formula-computed document IDs from col A
             let submittedIds = [];
             try {
                 if (addedRows.length > 0) {
                     const firstRowNum = addedRows[0].rowNumber;
                     const lastRowNum = addedRows[addedRows.length - 1].rowNumber;
                     await sheet.loadCells(`A${firstRowNum}:A${lastRowNum}`);
-                    submittedIds = addedRows.map((r, i) => ({
-                        name: usersToProcess[i]?.name || "",
-                        documentId: String(sheet.getCellByA1(`A${r.rowNumber}`).value ?? ""),
-                    }));
+                    submittedIds = addedRows.map((r, i) => {
+                        const cellVal = sheet.getCellByA1(`A${r.rowNumber}`).value;
+                        const documentId = (cellVal != null && cellVal !== "") ? String(cellVal) : String(r.rowNumber);
+                        return { name: usersToProcess[i]?.name || "", documentId };
+                    });
                 }
             } catch (_) {
-                // If reload fails, return without IDs
+                // Fallback to row numbers if loadCells fails
+                submittedIds = addedRows.map((r, i) => ({
+                    name: usersToProcess[i]?.name || "",
+                    documentId: String(r.rowNumber),
+                }));
             }
 
             return json({
@@ -97,14 +102,17 @@ export async function POST({ request }) {
 
             const addedRow = await sheet.addRow(row);
 
-            // Reload col A cell to get formula-computed document ID
+            // Try to read formula-computed document ID from col A
             let documentId = "";
             try {
                 await sheet.loadCells(`A${addedRow.rowNumber}`);
-                documentId = String(sheet.getCellByA1(`A${addedRow.rowNumber}`).value ?? "");
+                const cellVal = sheet.getCellByA1(`A${addedRow.rowNumber}`).value;
+                documentId = cellVal != null ? String(cellVal) : "";
             } catch (_) {
-                // If reload fails, return without ID
+                // ignore
             }
+            // Fallback to row number if formula not ready yet
+            if (!documentId) documentId = String(addedRow.rowNumber);
 
             return json({
                 success: true,
