@@ -53,24 +53,28 @@ export async function POST({ request }) {
             const formattedRows = rowsToAdd.map(r => Object.values(r));
             const addedRows = await sheet.addRows(formattedRows);
 
-            // Try to read formula-computed document IDs from col A
+            // Clear column A so the ARRAYFORMULA in A1 can expand into these cells
             let submittedIds = [];
             try {
                 if (addedRows.length > 0) {
                     const firstRowNum = addedRows[0].rowNumber;
                     const lastRowNum = addedRows[addedRows.length - 1].rowNumber;
                     await sheet.loadCells(`A${firstRowNum}:A${lastRowNum}`);
-                    submittedIds = addedRows.map((r, i) => {
-                        const cellVal = sheet.getCellByA1(`A${r.rowNumber}`).value;
-                        const documentId = (cellVal != null && cellVal !== "") ? String(cellVal) : String(r.rowNumber);
-                        return { name: usersToProcess[i]?.name || "", documentId };
-                    });
+                    for (let i = firstRowNum; i <= lastRowNum; i++) {
+                        const cell = sheet.getCellByA1(`A${i}`);
+                        cell.value = null;
+                    }
+                    await sheet.saveUpdatedCells();
+
+                    submittedIds = addedRows.map((r, i) => ({
+                        name: usersToProcess[i]?.name || "",
+                        documentId: String(r.rowNumber - 1).padStart(4, '0'),
+                    }));
                 }
             } catch (_) {
-                // Fallback to row numbers if loadCells fails
                 submittedIds = addedRows.map((r, i) => ({
                     name: usersToProcess[i]?.name || "",
-                    documentId: String(r.rowNumber),
+                    documentId: String(r.rowNumber - 1).padStart(4, '0'),
                 }));
             }
 
@@ -102,17 +106,17 @@ export async function POST({ request }) {
 
             const addedRow = await sheet.addRow(row);
 
-            // Try to read formula-computed document ID from col A
+            // Clear column A so the ARRAYFORMULA in A1 can expand
             let documentId = "";
             try {
                 await sheet.loadCells(`A${addedRow.rowNumber}`);
-                const cellVal = sheet.getCellByA1(`A${addedRow.rowNumber}`).value;
-                documentId = cellVal != null ? String(cellVal) : "";
+                const cellA = sheet.getCellByA1(`A${addedRow.rowNumber}`);
+                cellA.value = null;
+                await sheet.saveUpdatedCells();
             } catch (_) {
                 // ignore
             }
-            // Fallback to row number if formula not ready yet
-            if (!documentId) documentId = String(addedRow.rowNumber);
+            documentId = String(addedRow.rowNumber - 1).padStart(4, '0');
 
             return json({
                 success: true,

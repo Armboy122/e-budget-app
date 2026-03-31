@@ -16,16 +16,11 @@ export async function POST({ request }) {
         const row = rows.find(r => r.rowNumber === rowIndex);
         
         if (row) {
-             // In main.gs: sheet.getRange(rowIndex + 1, 13).setValue(true);
-             // Col 13 is M (0-indexed 12). The library lets us set by header or _rawData.
-             // But if we don't have perfect headers, we can manipulate _rawData and save.
-             let data = row._rawData;
-             while(data.length < 13) data.push(""); // ensure array length
-             data[12] = "TRUE";
-             
-             // Update the row
-             row._rawData = data;
-             await row.save();
+             // Use cell API to update only column M, avoiding overwriting column A formula
+             await sheet.loadCells(`M${rowIndex}`);
+             const cell = sheet.getCellByA1(`M${rowIndex}`);
+             cell.value = true;
+             await sheet.saveUpdatedCells();
 
              return json({ success: true, message: "ยืนยันสำเร็จ" });
         } else {
