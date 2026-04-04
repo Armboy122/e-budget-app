@@ -27,6 +27,7 @@ export async function POST({ request }) {
              return json({ success: false, message: "ไม่พบเอกสาร" }, { status: 404 });
         }
     } catch (e) {
-        return json({ success: false, message: e.message }, { status: 500 });
+        const message = e instanceof Error ? e.message : String(e);
+        return json({ success: false, message }, { status: 500 });
     }
 }

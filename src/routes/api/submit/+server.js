@@ -1,5 +1,12 @@
 import { json } from '@sveltejs/kit';
-import { doc, ensureDocReady } from '$lib/server/sheets';
+import { appendSubmissionRows, doc, ensureDocReady } from '$lib/server/sheets';
+
+/**
+ * @typedef {{ name: string, amount?: string | number }} TravelUserInput
+ * @typedef {{ name: string }} SubmittedUser
+ * @typedef {(string | number | boolean)[]} SubmissionCellBlock
+ * @typedef {{ leftBlock: SubmissionCellBlock, rightBlock: SubmissionCellBlock }} SubmissionSheetRow
+ */
 
 export async function POST({ request }) {
     try {
@@ -21,26 +28,36 @@ export async function POST({ request }) {
                 return json({ success: false, message: "ข้อมูลไม่ครบถ้วน" }, { status: 400 });
             }
 
+            /** @type {SubmissionSheetRow[]} */
             const rowsToAdd = [];
+            /** @type {SubmittedUser[]} */
             const usersToProcess = [];
 
-            requestData.users.forEach((user) => {
-                if (user.amount && parseFloat(user.amount) > 0) {
+            requestData.users.forEach(/** @param {TravelUserInput} user */ (user) => {
+                const amount = parseFloat(String(user.amount ?? ""));
+
+                if (user.amount && amount > 0) {
                     rowsToAdd.push({
-                         A: "", // DocId formula generated usually
-                         B: requestData.itemType,
-                         C: requestData.workOrder || "",
-                         D: requestData.department,
-                         E: user.name,
-                         F: parseFloat(user.amount),
-                         G: timestamp,
-                         H: false, I: "", J: false, K: false, L: "", M: false,
-                         N: requestData.travelDateStart || "",
-                         O: requestData.travelDateEnd || ""
+                        leftBlock: [
+                            requestData.itemType,
+                            requestData.workOrder || "",
+                            requestData.department,
+                            user.name,
+                            amount,
+                            timestamp,
+                            false,
+                        ],
+                        rightBlock: [
+                            false,
+                            false,
+                            "",
+                            false,
+                            requestData.travelDateStart || "",
+                            requestData.travelDateEnd || "",
+                        ],
                     });
                     usersToProcess.push({
                         name: user.name,
-                        amount: parseFloat(user.amount)
                     });
                 }
             });
@@ -49,34 +66,11 @@ export async function POST({ request }) {
                 return json({ success: false, message: "ระบุจำนวนเงินไม่ถูกต้อง" }, { status: 400 });
             }
 
-            // google-spreadsheet allows passing arrays representing raw rows
-            const formattedRows = rowsToAdd.map(r => Object.values(r));
-            const addedRows = await sheet.addRows(formattedRows);
-
-            // Clear column A so the ARRAYFORMULA in A1 can expand into these cells
-            let submittedIds = [];
-            try {
-                if (addedRows.length > 0) {
-                    const firstRowNum = addedRows[0].rowNumber;
-                    const lastRowNum = addedRows[addedRows.length - 1].rowNumber;
-                    await sheet.loadCells(`A${firstRowNum}:A${lastRowNum}`);
-                    for (let i = firstRowNum; i <= lastRowNum; i++) {
-                        const cell = sheet.getCellByA1(`A${i}`);
-                        cell.value = null;
-                    }
-                    await sheet.saveUpdatedCells();
-
-                    submittedIds = addedRows.map((r, i) => ({
-                        name: usersToProcess[i]?.name || "",
-                        documentId: String(r.rowNumber - 1).padStart(4, '0'),
-                    }));
-                }
-            } catch (_) {
-                submittedIds = addedRows.map((r, i) => ({
-                    name: usersToProcess[i]?.name || "",
-                    documentId: String(r.rowNumber - 1).padStart(4, '0'),
-                }));
-            }
+            const rowNumbers = await appendSubmissionRows(sheet, rowsToAdd);
+            const submittedIds = rowNumbers.map((rowNumber, i) => ({
+                name: usersToProcess[i]?.name || "",
+                documentId: String(rowNumber - 1).padStart(4, '0'),
+            }));
 
             return json({
                 success: true,
@@ -91,32 +85,27 @@ export async function POST({ request }) {
                  return json({ success: false, message: "ข้อมูลไม่ครบถ้วน" }, { status: 400 });
             }
 
-            const row = [
-                 "", // DocId formula
-                 requestData.itemType,
-                 requestData.workOrder || "",
-                 requestData.department,
-                 requestData.name,
-                 parseFloat(requestData.amount),
-                 timestamp,
-                 false, "", false, false, "", false,
-                 requestData.travelDateStart || "",
-                 requestData.travelDateEnd || ""
-            ];
+            const [rowNumber] = await appendSubmissionRows(sheet, [{
+                leftBlock: [
+                    requestData.itemType,
+                    requestData.workOrder || "",
+                    requestData.department,
+                    requestData.name,
+                    parseFloat(requestData.amount),
+                    timestamp,
+                    false,
+                ],
+                rightBlock: [
+                    false,
+                    false,
+                    "",
+                    false,
+                    requestData.travelDateStart || "",
+                    requestData.travelDateEnd || "",
+                ],
+            }]);
 
-            const addedRow = await sheet.addRow(row);
-
-            // Clear column A so the ARRAYFORMULA in A1 can expand
-            let documentId = "";
-            try {
-                await sheet.loadCells(`A${addedRow.rowNumber}`);
-                const cellA = sheet.getCellByA1(`A${addedRow.rowNumber}`);
-                cellA.value = null;
-                await sheet.saveUpdatedCells();
-            } catch (_) {
-                // ignore
-            }
-            documentId = String(addedRow.rowNumber - 1).padStart(4, '0');
+            const documentId = String(rowNumber - 1).padStart(4, '0');
 
             return json({
                 success: true,
@@ -126,7 +115,8 @@ export async function POST({ request }) {
             });
         }
     } catch (e) {
+        const message = e instanceof Error ? e.message : String(e);
         console.error("Submit error:", e);
-        return json({ success: false, message: "Error: " + e.message }, { status: 500 });
+        return json({ success: false, message: "Error: " + message }, { status: 500 });
     }
 }
